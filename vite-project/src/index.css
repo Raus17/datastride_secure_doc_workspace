@@ -12,6 +12,7 @@
   --danger-soft: #fdecec;
   --success: #2b8a3e;
   --warn: #b35c00;
+  --warn-soft: #fff4e6;
   --radius: 10px;
   --shadow: 0 10px 30px rgb(15 23 42 / 0.15);
 
@@ -39,6 +40,7 @@
     --danger-soft: #3a1d1f;
     --success: #69db7c;
     --warn: #ffa94d;
+    --warn-soft: #3a2a14;
     --shadow: 0 10px 30px rgb(0 0 0 / 0.5);
   }
 }

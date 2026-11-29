@@ -1,11 +1,11 @@
 const app = require("./src/app");
 const { PORT } = require("./src/config");
 const db = require("./src/db");
-const { startPurgeJob } = require("./src/jobs/purgeTrash");
+const { startCleanupJobs } = require("./src/jobs/cleanup");
 
 db.init()
   .then(() => {
-    startPurgeJob();
+    startCleanupJobs();
     app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
   })
   .catch((e) => {

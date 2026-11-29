@@ -1,157 +1,128 @@
-// Mock API backed by localStorage. Every function is async and checks
-// permissions server-style, so it can be replaced with fetch('/api/...') calls
-// to a real backend without changing the components.
+// Thin client for the backend. Requests go to /api, which Vite proxies to localhost:5000.
 
-import { can } from './permissions'
+const TOKEN_KEY = 'docshare-token'
 
-const KEY = 'docshare-db-v1'
-const MAX_INLINE_BYTES = 2 * 1024 * 1024 // larger files keep metadata only
+export const MAX_FILE_SIZE = 5 * 1024 * 1024 // must match the backend
+export const ALLOWED_EXTENSIONS = ['.pdf', '.txt', '.csv']
 
-const SEED = {
-  users: [
-    { id: 'u1', name: 'Asha Rao', email: 'asha@example.com', role: 'admin' },
-    { id: 'u2', name: 'Ben Carter', email: 'ben@example.com', role: 'editor' },
-    { id: 'u3', name: 'Chen Li', email: 'chen@example.com', role: 'editor' },
-    { id: 'u4', name: 'Dana Fox', email: 'dana@example.com', role: 'viewer' },
-  ],
-  documents: [
-    {
-      id: 'd1', name: 'Q3 Financial Report.pdf', type: 'application/pdf', size: 482113,
-      description: 'Quarterly numbers for the leadership review.',
-      ownerId: 'u2', shares: { u3: 'view', u4: 'view' },
-      createdAt: '2026-10-02T09:15:00Z', updatedAt: '2026-10-02T09:15:00Z', dataUrl: null,
-    },
-    {
-      id: 'd2', name: 'Product Roadmap 2027.docx', type: 'application/msword', size: 120400,
-      description: 'Draft roadmap – feedback welcome.',
-      ownerId: 'u3', shares: { u2: 'edit', u4: 'edit' },
-      createdAt: '2026-11-10T14:40:00Z', updatedAt: '2026-11-21T08:05:00Z', dataUrl: null,
-    },
-    {
-      id: 'd3', name: 'Onboarding Checklist.txt', type: 'text/plain', size: 96,
-      description: 'Steps for new team members.',
-      ownerId: 'u1', shares: { u2: 'manage', u3: 'view', u4: 'view' },
-      createdAt: '2026-09-18T11:00:00Z', updatedAt: '2026-09-18T11:00:00Z',
-      dataUrl: 'data:text/plain;base64,' + btoa('1. Set up laptop\n2. Read handbook\n3. Meet your buddy\n4. Ship something small\n'),
-    },
-    {
-      id: 'd4', name: 'Salary Bands.xlsx', type: 'application/vnd.ms-excel', size: 30500,
-      description: 'Confidential – HR only.',
-      ownerId: 'u1', shares: {},
-      createdAt: '2026-08-01T10:00:00Z', updatedAt: '2026-08-01T10:00:00Z', dataUrl: null,
-    },
-  ],
-}
-
-function load() {
-  try {
-    const raw = localStorage.getItem(KEY)
-    if (raw) return JSON.parse(raw)
-  } catch { /* fall through to seed */ }
-  return structuredClone(SEED)
-}
-
-let db = load()
-
-function save() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(db))
-  } catch {
-    throw new Error('Browser storage is full. Delete some documents and try again.')
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message)
+    this.status = status
   }
 }
 
-const delay = (v) => new Promise((r) => setTimeout(() => r(v), 120))
-const findUser = (id) => db.users.find((u) => u.id === id)
-
-function getDocFor(userId, docId, check) {
-  const user = findUser(userId)
-  const doc = db.documents.find((d) => d.id === docId)
-  if (!doc) throw new Error('Document not found')
-  if (!check(user, doc)) throw new Error('You do not have permission to do that')
-  return { user, doc }
+export const session = {
+  get token() {
+    try { return localStorage.getItem(TOKEN_KEY) } catch { return null }
+  },
+  set token(value) {
+    try {
+      if (value) localStorage.setItem(TOKEN_KEY, value)
+      else localStorage.removeItem(TOKEN_KEY)
+    } catch { /* storage unavailable: stay logged in for this tab only */ }
+  },
+  onExpired: () => {},
 }
 
-const readFile = (file) =>
-  new Promise((resolve, reject) => {
-    const r = new FileReader()
-    r.onload = () => resolve(r.result)
-    r.onerror = () => reject(r.error)
-    r.readAsDataURL(file)
-  })
+async function request(method, path, { body, file, raw, anonymous } = {}) {
+  const headers = {}
+  if (session.token && !anonymous) headers.Authorization = `Bearer ${session.token}`
+  let payload
+  if (file) {
+    payload = new FormData()
+    payload.append('file', file)
+  } else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    payload = JSON.stringify(body)
+  }
+
+  let res
+  try {
+    res = await fetch(`/api${path}`, { method, headers, body: payload })
+  } catch {
+    throw new ApiError('Could not reach the server. Check that the backend is running.', 0)
+  }
+
+  if (res.status === 401 && session.token && !anonymous && !path.startsWith('/auth/')) {
+    session.token = null
+    session.onExpired()
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new ApiError(data.error || `Request failed (${res.status})`, res.status)
+  }
+  if (raw) return res
+  return res.status === 204 ? null : res.json()
+}
+
+// Returns an error message, or null if the file can be uploaded.
+export function validateFile(file) {
+  if (!file) return 'Choose a file to upload.'
+  const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+  if (!ALLOWED_EXTENSIONS.includes(ext)) return 'Only PDF, TXT and CSV files are allowed.'
+  if (file.size === 0) return 'The file is empty.'
+  if (file.size > MAX_FILE_SIZE) return 'File exceeds the 5 MB limit.'
+  return null
+}
+
+const qs = (params) => {
+  const s = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== '')).toString()
+  return s ? `?${s}` : ''
+}
 
 export const api = {
-  resetDemo() {
-    db = structuredClone(SEED)
-    save()
-    return delay()
-  },
+  // auth
+  login: (email, password) => request('POST', '/auth/login', { body: { email, password } }),
+  register: (email, password) => request('POST', '/auth/register', { body: { email, password } }),
+  me: () => request('GET', '/me'),
+  directory: () => request('GET', '/directory'),
 
-  listUsers() {
-    return delay(db.users.map((u) => ({ ...u })))
-  },
+  // documents
+  listDocs: (scope, q) => request('GET', `/docs${qs({ scope, q })}`),
+  stats: () => request('GET', '/docs/stats'),
+  getDoc: (id) => request('GET', `/docs/${id}`),
+  upload: (file) => request('POST', '/docs', { file }),
+  addVersion: (id, file) => request('POST', `/docs/${id}/versions`, { file }),
+  fileResponse: (id, num, inline) => request('GET', `/docs/${id}/versions/${num}/file${inline ? '?inline=1' : ''}`, { raw: true }),
 
-  updateUserRole(actorId, userId, role) {
-    if (!can.manageUsers(findUser(actorId))) throw new Error('Only admins can change roles')
-    const u = findUser(userId)
-    u.role = role
-    save()
-    return delay({ ...u })
-  },
+  // sharing
+  share: (id, grantee, level) => request('POST', `/docs/${id}/shares`, { body: { ...grantee, level } }),
+  updateShare: (id, sid, level) => request('PATCH', `/docs/${id}/shares/${sid}`, { body: { level } }),
+  unshare: (id, sid) => request('DELETE', `/docs/${id}/shares/${sid}`),
 
-  listDocuments(userId) {
-    const user = findUser(userId)
-    return delay(
-      db.documents
-        .filter((d) => can.view(user, d))
-        .map((d) => ({ ...d, shares: { ...d.shares } })),
-    )
-  },
+  // trash
+  trash: () => request('GET', '/trash'),
+  moveToTrash: (id) => request('DELETE', `/docs/${id}`),
+  restore: (id) => request('POST', `/docs/${id}/restore`),
+  deleteForever: (id) => request('DELETE', `/docs/${id}/permanent`),
 
-  async uploadDocument(userId, file, description) {
-    const user = findUser(userId)
-    if (!can.upload(user)) throw new Error('Your role does not allow uploads')
-    const dataUrl = file.size <= MAX_INLINE_BYTES ? await readFile(file) : null
-    const now = new Date().toISOString()
-    const doc = {
-      id: 'd' + Date.now().toString(36),
-      name: file.name,
-      type: file.type || 'application/octet-stream',
-      size: file.size,
-      description: description.trim(),
-      ownerId: userId,
-      shares: {},
-      createdAt: now,
-      updatedAt: now,
-      dataUrl,
-    }
-    db.documents.unshift(doc)
-    save()
-    return delay({ ...doc })
-  },
+  // temporary links
+  createLink: (id, minutes) => request('POST', `/docs/${id}/links`, { body: { minutes } }),
+  revokeLink: (id, lid) => request('DELETE', `/docs/${id}/links/${lid}`),
+  // public link routes never send the signed-in user's token
+  publicInfo: (token) => request('GET', `/public/${encodeURIComponent(token)}`, { anonymous: true }),
+  publicFileUrl: (token) => `/api/public/${encodeURIComponent(token)}/file`,
 
-  updateDocument(userId, docId, { name, description }) {
-    const { doc } = getDocFor(userId, docId, can.edit)
-    doc.name = name.trim() || doc.name
-    doc.description = description.trim()
-    doc.updatedAt = new Date().toISOString()
-    save()
-    return delay({ ...doc })
-  },
+  // admin
+  users: () => request('GET', '/users'),
+  setRole: (uid, role) => request('PATCH', `/users/${uid}`, { body: { role } }),
+  groups: () => request('GET', '/groups'),
+  createGroup: (name) => request('POST', '/groups', { body: { name } }),
+  renameGroup: (gid, name) => request('PATCH', `/groups/${gid}`, { body: { name } }),
+  deleteGroup: (gid) => request('DELETE', `/groups/${gid}`),
+  addMember: (gid, userId) => request('POST', `/groups/${gid}/members`, { body: { userId } }),
+  removeMember: (gid, uid) => request('DELETE', `/groups/${gid}/members/${uid}`),
+  audit: (documentId) => request('GET', `/audit${qs({ documentId, limit: 200 })}`),
+}
 
-  setShare(userId, docId, targetId, level) {
-    const { doc } = getDocFor(userId, docId, can.share)
-    if (targetId === doc.ownerId) throw new Error("The owner's access can't be changed")
-    if (level) doc.shares[targetId] = level
-    else delete doc.shares[targetId]
-    save()
-    return delay({ ...doc, shares: { ...doc.shares } })
-  },
-
-  deleteDocument(userId, docId) {
-    getDocFor(userId, docId, can.delete)
-    db.documents = db.documents.filter((d) => d.id !== docId)
-    save()
-    return delay()
-  },
+// Downloads a version through fetch so the auth header is sent.
+export async function downloadVersion(docId, version) {
+  const res = await api.fileResponse(docId, version.num, false)
+  const url = URL.createObjectURL(await res.blob())
+  const a = Object.assign(document.createElement('a'), { href: url, download: version.name })
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

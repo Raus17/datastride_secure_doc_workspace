@@ -1,200 +1,168 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api } from './lib/api'
+import { useCallback, useEffect, useState } from 'react'
+import { api, session } from './lib/api'
+import { navigate, useRoute } from './lib/hooks'
 import { can, ROLES } from './lib/permissions'
-import Login from './components/Login'
-import { initials } from './lib/format'
+import AuthPage from './components/AuthPage'
 import DocumentList from './components/DocumentList'
+import DocumentPage from './components/DocumentPage'
+import TrashPage from './components/TrashPage'
+import PublicViewer from './components/PublicViewer'
 import UploadModal from './components/UploadModal'
-import DocumentModal from './components/DocumentModal'
-import ShareModal from './components/ShareModal'
-import UsersPanel from './components/UsersPanel'
+import UsersPage from './components/admin/UsersPage'
+import GroupsPage from './components/admin/GroupsPage'
+import AuditPage from './components/admin/AuditPage'
+import { Avatar, ErrorBox, Loading, ToastProvider } from './components/ui'
+import { useToast } from './components/toast'
 import './App.css'
 
-const SESSION_KEY = 'docshare-user'
+export default function App() {
+  const route = useRoute()
+  const link = route.match(/^\/link\/(.+)$/)
 
-const VIEWS = {
-  all: { label: 'All documents', empty: 'No documents yet.' },
-  mine: { label: 'My documents', empty: "You haven't uploaded anything yet." },
-  shared: { label: 'Shared with me', empty: 'Nothing has been shared with you yet.' },
+  return (
+    <ToastProvider>
+      {link ? <PublicViewer token={decodeURIComponent(link[1])} /> : <SignedInApp route={route} />}
+    </ToastProvider>
+  )
 }
 
-function App() {
-  const [users, setUsers] = useState([])
-  const [userId, setUserId] = useState(() => sessionStorage.getItem(SESSION_KEY))
-  const [docs, setDocs] = useState([])
-  const [view, setView] = useState('all')
-  const [query, setQuery] = useState('')
-  const [modal, setModal] = useState(null) // { type: 'upload' | 'details' | 'share', docId? }
-  const [toast, setToast] = useState(null)
+function SignedInApp({ route }) {
+  const [user, setUser] = useState(null)
+  const [status, setStatus] = useState(session.token ? 'loading' : 'signed-out')
+  const [error, setError] = useState(null)
 
-  const user = users.find((u) => u.id === userId)
-
-  const notify = useCallback((text, kind = 'ok') => {
-    setToast({ text, kind })
-    setTimeout(() => setToast(null), 2800)
+  const loadMe = useCallback(async () => {
+    try {
+      setUser(await api.me())
+      setStatus('ready')
+    } catch (e) {
+      if (e.status === 401) setStatus('signed-out')
+      else { setError(e); setStatus('error') }
+    }
   }, [])
 
-  const refresh = useCallback(async () => {
-    const list = await api.listUsers()
-    setUsers(list)
-    if (userId) setDocs(await api.listDocuments(userId))
-  }, [userId])
+  useEffect(() => {
+    session.onExpired = () => { setUser(null); setStatus('signed-out') }
+    if (session.token) loadMe()
+  }, [loadMe])
 
-  useEffect(() => { refresh() }, [refresh])
+  // Background refresh after actions: keeps the role current, ignores network blips.
+  const refreshMe = useCallback(() => api.me().then(setUser).catch(() => {}), [])
 
-  const login = (id) => {
-    sessionStorage.setItem(SESSION_KEY, id)
-    setUserId(id)
-    setView('all')
+  const onAuth = (token, u) => {
+    session.token = token
+    setUser(u)
+    setStatus('ready')
+    navigate('/')
   }
 
   const logout = () => {
-    sessionStorage.removeItem(SESSION_KEY)
-    setUserId(null)
-    setDocs([])
-    setModal(null)
+    session.token = null
+    setUser(null)
+    setStatus('signed-out')
   }
 
-  const counts = useMemo(() => ({
-    all: docs.length,
-    mine: docs.filter((d) => d.ownerId === userId).length,
-    shared: docs.filter((d) => d.ownerId !== userId && d.shares[userId]).length,
-  }), [docs, userId])
+  if (status === 'signed-out') return <AuthPage onAuth={onAuth} />
+  if (status === 'loading') return <div className="center-screen"><Loading /></div>
+  if (status === 'error') return <div className="center-screen"><ErrorBox error={error} onRetry={() => { setStatus('loading'); loadMe() }} /></div>
+  return <Shell user={user} route={route} onLogout={logout} refreshMe={refreshMe} />
+}
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return docs
-      .filter((d) => view !== 'mine' || d.ownerId === userId)
-      .filter((d) => view !== 'shared' || (d.ownerId !== userId && d.shares[userId]))
-      .filter((d) => !q || d.name.toLowerCase().includes(q) || d.description.toLowerCase().includes(q))
-  }, [docs, view, query, userId])
+const NAV = [
+  { path: '/', label: 'All documents', count: 'all' },
+  { path: '/mine', label: 'My documents', count: 'mine' },
+  { path: '/shared', label: 'Shared with me', count: 'shared' },
+  { path: '/trash', label: 'Trash', count: 'trash' },
+]
+const ADMIN_NAV = [
+  { path: '/users', label: 'Users & roles' },
+  { path: '/groups', label: 'Groups' },
+  { path: '/activity', label: 'Activity' },
+]
 
-  if (!user) {
-    return users.length ? <Login users={users} onLogin={login} /> : null
+function Shell({ user, route, onLogout, refreshMe }) {
+  const notify = useToast()
+  const [stats, setStats] = useState(null)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [uploading, setUploading] = useState(false)
+  const [menuFor, setMenuFor] = useState(null) // the mobile menu closes when the route changes
+  const menuOpen = menuFor === route
+
+  // Re-read counts and the user's role whenever something changes or the page changes,
+  // so a role change made by an admin shows up on the next action.
+  const refresh = useCallback(() => {
+    api.stats().then(setStats).catch(() => {})
+    refreshMe()
+  }, [refreshMe])
+  useEffect(() => { refresh() }, [refresh, route, refreshKey])
+
+  const changed = () => setRefreshKey((k) => k + 1)
+
+  const upload = async (file) => {
+    const { id } = await api.upload(file)
+    notify(`Uploaded “${file.name}”`)
+    changed()
+    navigate(`/doc/${id}`)
   }
 
-  const act = async (fn, success) => {
-    try {
-      await fn()
-      await refresh()
-      if (success) notify(success)
-    } catch (err) {
-      notify(err.message, 'error')
-      throw err
-    }
-  }
+  const doc = route.match(/^\/doc\/([\w-]+)$/)
+  const isAdmin = can.admin(user)
+  let page
+  if (doc) page = <DocumentPage key={doc[1]} id={doc[1]} user={user} onChanged={changed} />
+  else if (route === '/mine') page = <DocumentList scope="mine" user={user} refreshKey={refreshKey} />
+  else if (route === '/shared') page = <DocumentList scope="shared" user={user} refreshKey={refreshKey} />
+  else if (route === '/trash') page = <TrashPage user={user} onChanged={changed} refreshKey={refreshKey} />
+  else if (route === '/users' && isAdmin) page = <UsersPage user={user} onRoleChanged={refreshMe} />
+  else if (route === '/groups' && isAdmin) page = <GroupsPage />
+  else if (route === '/activity' && isAdmin) page = <AuditPage />
+  else page = <DocumentList scope="all" user={user} refreshKey={refreshKey} />
 
-  const handleUpload = (file, description) =>
-    act(() => api.uploadDocument(user.id, file, description), `Uploaded “${file.name}”`)
-
-  const handleSave = (docId, changes) => act(() => api.updateDocument(user.id, docId, changes), 'Changes saved')
-
-  const handleShare = (docId, targetId, level) => act(() => api.setShare(user.id, docId, targetId, level))
-
-  const handleDelete = (doc) => {
-    if (!window.confirm(`Delete “${doc.name}”? This can't be undone.`)) return
-    act(() => api.deleteDocument(user.id, doc.id), 'Document deleted').catch(() => {})
-  }
-
-  const handleRole = (id, role) =>
-    act(() => api.updateUserRole(user.id, id, role), 'Role updated').catch(() => {})
-
-  const resetDemo = async () => {
-    if (!window.confirm('Reset all demo data to the original sample documents?')) return
-    await api.resetDemo()
-    await refresh()
-    notify('Demo data reset')
-  }
-
-  const activeDoc = modal?.docId && docs.find((d) => d.id === modal.docId)
+  const navItem = (n) => (
+    <a key={n.path} href={`#${n.path}`} className={`nav-item ${route === n.path || (n.path === '/' && route === '/') ? 'active' : ''}`}>
+      {n.label}
+      {n.count && stats && <span className="count">{stats[n.count]}</span>}
+    </a>
+  )
 
   return (
     <div className="app">
-      <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">▤</span> DocShare</div>
+      <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
+        <div className="sidebar-top">
+          <a href="#/" className="brand"><span className="brand-mark">▤</span> DocShare</a>
+          <button className="icon-btn menu-btn" onClick={() => setMenuFor(menuOpen ? null : route)} aria-label="Menu" aria-expanded={menuOpen}>☰</button>
+        </div>
 
-        {can.upload(user) ? (
-          <button className="btn btn-primary btn-block" onClick={() => setModal({ type: 'upload' })}>
-            + Upload
-          </button>
-        ) : (
-          <p className="muted small note">Viewers can open shared documents but can't upload.</p>
-        )}
-
-        <nav className="nav">
-          {Object.entries(VIEWS).map(([key, v]) => (
-            <button key={key} className={`nav-item ${view === key ? 'active' : ''}`} onClick={() => setView(key)}>
-              {v.label}<span className="count">{counts[key]}</span>
-            </button>
-          ))}
-          {can.manageUsers(user) && (
-            <button className={`nav-item ${view === 'users' ? 'active' : ''}`} onClick={() => setView('users')}>
-              Users &amp; roles<span className="count">{users.length}</span>
-            </button>
+        <div className="sidebar-body">
+          {can.upload(user) ? (
+            <button className="btn btn-primary btn-block" onClick={() => setUploading(true)}>+ Upload</button>
+          ) : (
+            <p className="muted small note">Viewers can open shared documents but can't upload.</p>
           )}
-        </nav>
 
-        <div className="sidebar-foot">
-          <div className="me">
-            <span className="avatar">{initials(user.name)}</span>
-            <span className="me-text">
-              <strong className="truncate">{user.name}</strong>
-              <span className={`badge role-${user.role}`}>{ROLES[user.role].label}</span>
-            </span>
-          </div>
-          <div className="row">
-            <button className="btn btn-sm" onClick={logout}>Switch user</button>
-            <button className="btn btn-sm btn-ghost" onClick={resetDemo}>Reset demo</button>
+          <nav className="nav" aria-label="Documents">{NAV.map(navItem)}</nav>
+          {isAdmin && (
+            <nav className="nav" aria-label="Admin">
+              <span className="nav-label">Admin</span>
+              {ADMIN_NAV.map(navItem)}
+            </nav>
+          )}
+
+          <div className="sidebar-foot">
+            <div className="me">
+              <Avatar email={user.email} />
+              <span className="me-text">
+                <strong className="truncate">{user.email}</strong>
+                <span className={`badge role-${user.role}`}>{ROLES[user.role].label}</span>
+              </span>
+            </div>
+            <button className="btn btn-sm" onClick={onLogout}>Sign out</button>
           </div>
         </div>
       </aside>
 
-      <main className="main">
-        {view === 'users' && can.manageUsers(user) ? (
-          <UsersPanel users={users} currentUser={user} onChangeRole={handleRole} />
-        ) : (
-          <section className="panel">
-            <div className="panel-head">
-              <div>
-                <h1>{VIEWS[view].label}</h1>
-                <p className="muted">
-                  {user.role === 'admin'
-                    ? 'As an admin you can see and manage every document.'
-                    : 'You only see documents you own or that were shared with you.'}
-                </p>
-              </div>
-              <input
-                className="search"
-                type="search"
-                placeholder="Search documents…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </div>
-            <DocumentList
-              docs={visible}
-              user={user}
-              users={users}
-              onOpen={(id) => setModal({ type: 'details', docId: id })}
-              onShare={(id) => setModal({ type: 'share', docId: id })}
-              onDelete={handleDelete}
-              emptyText={query ? 'No documents match your search.' : VIEWS[view].empty}
-            />
-          </section>
-        )}
-      </main>
+      <main className="main">{page}</main>
 
-      {modal?.type === 'upload' && <UploadModal onClose={() => setModal(null)} onUpload={handleUpload} />}
-      {modal?.type === 'details' && activeDoc && (
-        <DocumentModal key={activeDoc.id} doc={activeDoc} user={user} users={users} onClose={() => setModal(null)} onSave={handleSave} />
-      )}
-      {modal?.type === 'share' && activeDoc && (
-        <ShareModal doc={activeDoc} users={users} onClose={() => setModal(null)} onShare={handleShare} />
-      )}
-
-      {toast && <div className={`toast toast-${toast.kind}`} role="status">{toast.text}</div>}
+      {uploading && <UploadModal onClose={() => setUploading(false)} onUpload={upload} note="New documents are private until you share them." />}
     </div>
   )
 }
-
-export default App

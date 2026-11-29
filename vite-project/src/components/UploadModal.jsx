@@ -1,36 +1,44 @@
 import { useState } from 'react'
 import Modal from './Modal'
+import { FieldError } from './ui'
+import { ALLOWED_EXTENSIONS, validateFile } from '../lib/api'
 import { formatSize } from '../lib/format'
 
-export default function UploadModal({ onClose, onUpload }) {
+// Used for both new documents and new versions of an existing one.
+export default function UploadModal({ title = 'Upload document', note, onClose, onUpload }) {
   const [file, setFile] = useState(null)
-  const [description, setDescription] = useState('')
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
+  const pick = (f) => {
+    setFile(f)
+    setError(f ? validateFile(f) || '' : '')
+  }
+
   const submit = async (e) => {
     e.preventDefault()
-    if (!file) return setError('Choose a file to upload.')
+    const problem = validateFile(file)
+    if (problem) return setError(problem)
     setBusy(true)
     setError('')
     try {
-      await onUpload(file, description)
+      await onUpload(file)
       onClose()
     } catch (err) {
-      setError(err.message)
+      setError(err.message) // server-side check, e.g. "This file is not a valid PDF"
       setBusy(false)
     }
   }
 
   return (
     <Modal
-      title="Upload document"
+      title={title}
       onClose={onClose}
       footer={
         <>
           <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" form="upload-form" disabled={busy || !file}>
+          <button className="btn btn-primary" form="upload-form" disabled={busy || !file || !!error}>
             {busy ? 'Uploading…' : 'Upload'}
           </button>
         </>
@@ -38,16 +46,16 @@ export default function UploadModal({ onClose, onUpload }) {
     >
       <form id="upload-form" onSubmit={submit} className="stack">
         <label
-          className={`dropzone ${dragging ? 'dragging' : ''}`}
+          className={`dropzone ${dragging ? 'dragging' : ''} ${error ? 'invalid' : ''}`}
           onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
           onDragLeave={() => setDragging(false)}
           onDrop={(e) => {
             e.preventDefault()
             setDragging(false)
-            if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0])
+            pick(e.dataTransfer.files[0] || null)
           }}
         >
-          <input type="file" hidden onChange={(e) => setFile(e.target.files[0] || null)} />
+          <input type="file" hidden accept={ALLOWED_EXTENSIONS.join(',')} onChange={(e) => pick(e.target.files[0] || null)} />
           {file ? (
             <>
               <strong>{file.name}</strong>
@@ -60,12 +68,8 @@ export default function UploadModal({ onClose, onUpload }) {
             </>
           )}
         </label>
-        <label className="field">
-          <span>Description <span className="muted">(optional)</span></span>
-          <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
-        </label>
-        <p className="muted small">New documents are private to you until you share them.</p>
-        {error && <p className="error">{error}</p>}
+        <p className="muted small">PDF, TXT or CSV · up to 5 MB.{note ? ` ${note}` : ''}</p>
+        <FieldError>{error}</FieldError>
       </form>
     </Modal>
   )

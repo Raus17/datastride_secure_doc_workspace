@@ -1,29 +1,36 @@
 export function formatSize(bytes) {
+  if (bytes == null) return '—'
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-export function formatDate(iso) {
-  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+export function formatDate(ms) {
+  return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-export function fileKind(doc) {
-  const ext = doc.name.split('.').pop().toLowerCase()
-  if (['pdf'].includes(ext)) return 'PDF'
-  if (['doc', 'docx', 'odt', 'rtf'].includes(ext)) return 'DOC'
-  if (['xls', 'xlsx', 'csv', 'ods'].includes(ext)) return 'XLS'
-  if (['ppt', 'pptx', 'odp'].includes(ext)) return 'PPT'
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) return 'IMG'
-  if (['txt', 'md'].includes(ext)) return 'TXT'
-  return 'FILE'
+export function formatDateTime(ms) {
+  return new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 }
 
-export function initials(name) {
-  return name
-    .split(' ')
-    .map((p) => p[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase()
+// "in 3 h 5 min", "in 45 s"
+export function formatRemaining(ms) {
+  if (ms <= 0) return 'expired'
+  const s = Math.floor(ms / 1000)
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60)
+  if (d) return `${d} d ${h} h`
+  if (h) return `${h} h ${m} min`
+  if (m) return `${m} min ${s % 60} s`
+  return `${s} s`
+}
+
+export function fileKind(name) {
+  const ext = name.split('.').pop().toLowerCase()
+  return { pdf: 'PDF', txt: 'TXT', csv: 'CSV' }[ext] || 'FILE'
+}
+
+export function initials(email) {
+  const local = email.split('@')[0]
+  const parts = local.split(/[._-]/).filter(Boolean)
+  return (parts.length > 1 ? parts[0][0] + parts[1][0] : local.slice(0, 2)).toUpperCase()
 }
