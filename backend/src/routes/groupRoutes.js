@@ -1,9 +1,11 @@
 const { Router } = require("express");
-const { auth, admin } = require("../middleware/auth");
+const { auth } = require("../middleware/auth");
 const c = require("../controllers/groupController");
 
+// Any signed-in user can list their groups; creating and managing is checked in the controller
+// (editors/admins create, the creator or an admin manages).
 const router = Router();
-router.use(auth, admin);
+router.use(auth);
 
 router.get("/", c.list);
 router.post("/", c.create);

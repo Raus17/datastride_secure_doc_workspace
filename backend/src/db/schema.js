@@ -8,11 +8,14 @@ CREATE TABLE IF NOT EXISTS users(
   created_at BIGINT NOT NULL
 );
 
+-- created_by manages the group (admins manage all groups). NULL = admin-managed only.
 CREATE TABLE IF NOT EXISTS groups(
   id SERIAL PRIMARY KEY,
   name TEXT UNIQUE NOT NULL,
+  created_by INT REFERENCES users ON DELETE SET NULL,
   created_at BIGINT NOT NULL
 );
+ALTER TABLE groups ADD COLUMN IF NOT EXISTS created_by INT REFERENCES users ON DELETE SET NULL;
 
 CREATE TABLE IF NOT EXISTS group_members(
   group_id INT REFERENCES groups ON DELETE CASCADE,

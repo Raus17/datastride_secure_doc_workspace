@@ -9,7 +9,7 @@ import TrashPage from './components/TrashPage'
 import PublicViewer from './components/PublicViewer'
 import UploadModal from './components/UploadModal'
 import UsersPage from './components/admin/UsersPage'
-import GroupsPage from './components/admin/GroupsPage'
+import GroupsPage from './components/GroupsPage'
 import AuditPage from './components/admin/AuditPage'
 import { Avatar, ErrorBox, Loading, ToastProvider } from './components/ui'
 import { useToast } from './components/toast'
@@ -73,10 +73,10 @@ const NAV = [
   { path: '/mine', label: 'My documents', count: 'mine' },
   { path: '/shared', label: 'Shared with me', count: 'shared' },
   { path: '/trash', label: 'Trash', count: 'trash' },
+  { path: '/groups', label: 'Groups' },
 ]
 const ADMIN_NAV = [
   { path: '/users', label: 'Users & roles' },
-  { path: '/groups', label: 'Groups' },
   { path: '/activity', label: 'Activity' },
 ]
 
@@ -113,7 +113,7 @@ function Shell({ user, route, onLogout, refreshMe }) {
   else if (route === '/shared') page = <DocumentList scope="shared" user={user} refreshKey={refreshKey} />
   else if (route === '/trash') page = <TrashPage user={user} onChanged={changed} refreshKey={refreshKey} />
   else if (route === '/users' && isAdmin) page = <UsersPage user={user} onRoleChanged={refreshMe} />
-  else if (route === '/groups' && isAdmin) page = <GroupsPage />
+  else if (route === '/groups') page = <GroupsPage user={user} />
   else if (route === '/activity' && isAdmin) page = <AuditPage />
   else page = <DocumentList scope="all" user={user} refreshKey={refreshKey} />
 

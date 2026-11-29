@@ -38,9 +38,10 @@ export default function SharePanel({ doc, onChanged }) {
         <form className="share-add" onSubmit={add}>
           <select value={grantee} onChange={(e) => { setGrantee(e.target.value); setError('') }} aria-label="Person or group">
             <option value="">Add a person or group…</option>
+            {directory.data.groups.length === 0 && <option disabled>No groups yet. Create one on the Groups page</option>}
             <optgroup label="Groups">
               {directory.data.groups.filter((g) => !sharedGroups.has(g.id)).map((g) => (
-                <option key={g.id} value={`g:${g.id}`}>{g.name}</option>
+                <option key={g.id} value={`g:${g.id}`}>{g.name}{g.manager ? ` (managed by ${g.manager})` : ''}</option>
               ))}
             </optgroup>
             <optgroup label="People">

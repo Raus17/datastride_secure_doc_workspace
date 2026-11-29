@@ -21,6 +21,7 @@ const LABELS = {
   'group.delete': 'deleted a group',
   'group.member_add': 'added a group member',
   'group.member_remove': 'removed a group member',
+  'group.leave': 'left a group',
 }
 
 function describe(e) {

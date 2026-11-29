@@ -23,7 +23,8 @@ async function updateRole(req, res) {
 async function directory(req, res) {
   res.json({
     users: await q("SELECT id, email, role FROM users ORDER BY email"),
-    groups: await q("SELECT id, name FROM groups ORDER BY name"),
+    // manager is shown when sharing: whoever manages a group decides who receives what's shared with it
+    groups: await q("SELECT g.id, g.name, u.email manager FROM groups g LEFT JOIN users u ON u.id=g.created_by ORDER BY g.name"),
   });
 }
 
